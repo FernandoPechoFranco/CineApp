@@ -1,28 +1,58 @@
 package com.example.miprimeraapplogin
 
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.miprimeraapplogin.ui.theme.MiPrimeraAppLoginTheme
@@ -31,6 +61,13 @@ val FondoCine = Color(0xFF0B0B0F)
 val TarjetaOscura = Color(0xFF16161E)
 val RojoCine = Color(0xFFE50914)
 val DoradoEstrella = Color(0xFFFFC107)
+
+data class Usuario(
+    val nombre: String,
+    val correo: String,
+    val password: String,
+    val fotoUri: Uri? = null
+)
 
 data class Pelicula(
     val titulo: String,
@@ -59,32 +96,78 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppPeliculas() {
-    var estaLogueado by remember { mutableStateOf(false) }
-    var usuarioActual by remember { mutableStateOf("") }
+    // Lista de usuarios registrados en memoria (incluye uno de prueba por defecto)
+    val usuariosRegistrados = remember {
+        mutableStateListOf(
+            Usuario(
+                nombre = "Admin Cine",
+                correo = "admin@correo.com",
+                password = "1234",
+                fotoUri = null
+            )
+        )
+    }
 
-    if (estaLogueado) {
-        CatalogoPeliculas(
-            correo = usuarioActual,
-            alCerrarSesion = {
-                estaLogueado = false
-                usuarioActual = ""
-            }
-        )
-    } else {
-        LoginCine(
-            alIniciarSesion = { correoIngresado ->
-                usuarioActual = correoIngresado
-                estaLogueado = true
-            }
-        )
+    var usuarioLogueado by remember { mutableStateOf<Usuario?>(null) }
+
+    // Animación suave entre la pantalla de Acceso y el Catálogo
+    AnimatedContent(
+        targetState = usuarioLogueado,
+        transitionSpec = {
+            (fadeIn(animationSpec = tween(450)) + slideInHorizontally { it / 4 }) togetherWith
+                    (fadeOut(animationSpec = tween(300)) + slideOutHorizontally { -it / 4 })
+        },
+        label = "transicion_pantalla_principal"
+    ) { usuarioActual ->
+        if (usuarioActual != null) {
+            CatalogoPeliculas(
+                usuario = usuarioActual,
+                alActualizarFoto = { nuevaUri ->
+                    val actualizado = usuarioActual.copy(fotoUri = nuevaUri)
+                    usuarioLogueado = actualizado
+                    val index = usuariosRegistrados.indexOfFirst { it.correo == actualizado.correo }
+                    if (index != -1) usuariosRegistrados[index] = actualizado
+                },
+                alCerrarSesion = {
+                    usuarioLogueado = null
+                }
+            )
+        } else {
+            PantallaAuth(
+                usuarios = usuariosRegistrados,
+                alRegistrarUsuario = { nuevoUsuario ->
+                    usuariosRegistrados.add(nuevoUsuario)
+                    usuarioLogueado = nuevoUsuario
+                },
+                alIniciarSesion = { usuarioEncontrado ->
+                    usuarioLogueado = usuarioEncontrado
+                }
+            )
+        }
     }
 }
 
 @Composable
-fun LoginCine(alIniciarSesion: (String) -> Unit) {
+fun PantallaAuth(
+    usuarios: List<Usuario>,
+    alRegistrarUsuario: (Usuario) -> Unit,
+    alIniciarSesion: (Usuario) -> Unit
+) {
+    var esRegistro by remember { mutableStateOf(false) }
+    var nombre by remember { mutableStateOf("") }
     var correo by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var fotoUri by remember { mutableStateOf<Uri?>(null) }
     var mensajeError by remember { mutableStateOf("") }
+
+    // Selector nativo de fotos de Android (no requiere permisos extra)
+    val selectorFoto = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uriSeleccionada ->
+        if (uriSeleccionada != null) {
+            fotoUri = uriSeleccionada
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -94,15 +177,16 @@ fun LoginCine(alIniciarSesion: (String) -> Unit) {
                     colors = listOf(Color(0xFF2B0508), FondoCine, FondoCine)
                 )
             )
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(TarjetaOscura.copy(alpha = 0.92f))
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(22.dp))
+                .background(TarjetaOscura.copy(alpha = 0.94f))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -113,13 +197,80 @@ fun LoginCine(alIniciarSesion: (String) -> Unit) {
                 fontWeight = FontWeight.Black,
                 letterSpacing = 3.sp
             )
-            Text(
-                text = "Tu cartelera sin límites",
-                color = Color.LightGray,
-                fontSize = 13.sp
-            )
 
-            Spacer(modifier = Modifier.height(28.dp))
+            AnimatedContent(
+                targetState = esRegistro,
+                transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(200)) },
+                label = "subtitulo_auth"
+            ) { modoRegistro ->
+                Text(
+                    text = if (modoRegistro) "Crea tu perfil cinematográfico" else "Tu cartelera sin límites",
+                    color = Color.LightGray,
+                    fontSize = 13.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            // Sección animada para Registro (Foto opcional + Nombre)
+            AnimatedVisibility(visible = esRegistro) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(86.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF242430))
+                            .border(2.dp, RojoCine, CircleShape)
+                            .clickable {
+                                selectorFoto.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (fotoUri != null) {
+                            AvatarUsuario(
+                                fotoUri = fotoUri,
+                                nombre = nombre.ifBlank { "U" },
+                                tamano = 86.dp
+                            )
+                        } else {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(text = "+", color = RojoCine, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                                Text(text = "Foto", color = Color.LightGray, fontSize = 11.sp)
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (fotoUri == null) "Toca para añadir foto (opcional)" else "Toca para cambiar foto",
+                        color = Color.Gray,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 14.dp)
+                    )
+
+                    OutlinedTextField(
+                        value = nombre,
+                        onValueChange = { nombre = it },
+                        label = { Text("Tu nombre", color = Color.Gray) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = RojoCine,
+                            unfocusedBorderColor = Color.DarkGray,
+                            cursorColor = RojoCine
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
+            }
 
             OutlinedTextField(
                 value = correo,
@@ -156,22 +307,52 @@ fun LoginCine(alIniciarSesion: (String) -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             )
 
-            if (mensajeError.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(text = mensajeError, color = Color(0xFFFF6B6B), fontSize = 13.sp)
+            AnimatedVisibility(visible = mensajeError.isNotEmpty()) {
+                Text(
+                    text = mensajeError,
+                    color = Color(0xFFFF6B6B),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
             Button(
                 onClick = {
-                    if (correo.isBlank() || password.isBlank()) {
-                        mensajeError = "Completa tu correo y contraseña"
-                    } else if (correo == "admin@correo.com" && password == "1234") {
-                        mensajeError = ""
-                        alIniciarSesion(correo)
+                    val correoLimpio = correo.trim()
+                    if (esRegistro) {
+                        when {
+                            nombre.isBlank() || correoLimpio.isBlank() || password.isBlank() -> {
+                                mensajeError = "Completa nombre, correo y contraseña"
+                            }
+                            usuarios.any { it.correo.equals(correoLimpio, ignoreCase = true) } -> {
+                                mensajeError = "Ese correo ya está registrado"
+                            }
+                            else -> {
+                                mensajeError = ""
+                                alRegistrarUsuario(
+                                    Usuario(
+                                        nombre = nombre.trim(),
+                                        correo = correoLimpio,
+                                        password = password,
+                                        fotoUri = fotoUri
+                                    )
+                                )
+                            }
+                        }
                     } else {
-                        mensajeError = "Credenciales incorrectas"
+                        val encontrado = usuarios.find {
+                            it.correo.equals(correoLimpio, ignoreCase = true) && it.password == password
+                        }
+                        if (correoLimpio.isBlank() || password.isBlank()) {
+                            mensajeError = "Ingresa tu correo y contraseña"
+                        } else if (encontrado != null) {
+                            mensajeError = ""
+                            alIniciarSesion(encontrado)
+                        } else {
+                            mensajeError = "Correo o contraseña incorrectos"
+                        }
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = RojoCine),
@@ -181,25 +362,96 @@ fun LoginCine(alIniciarSesion: (String) -> Unit) {
                     .height(50.dp)
             ) {
                 Text(
-                    text = "INICIAR SESIÓN",
+                    text = if (esRegistro) "CREAR CUENTA" else "INICIAR SESIÓN",
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.sp
                 )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            TextButton(
+                onClick = {
+                    esRegistro = !esRegistro
+                    mensajeError = ""
+                }
+            ) {
+                Text(
+                    text = if (esRegistro) "¿Ya tienes cuenta? Inicia sesión" else "¿No tienes cuenta? Regístrate aquí",
+                    color = Color.LightGray,
+                    fontSize = 13.sp
+                )
+            }
+
+            if (!esRegistro) {
+                Text(
+                    text = "Demo rápida: admin@correo.com / 1234",
+                    color = Color.Gray,
+                    fontSize = 11.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun AvatarUsuario(fotoUri: Uri?, nombre: String, tamano: Dp, alHacerClic: (() -> Unit)? = null) {
+    val context = LocalContext.current
+
+    // Convierte el Uri de la galería en Bitmap nativo de Android
+    val bitmap = remember(fotoUri) {
+        if (fotoUri == null) null
+        else {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val source = ImageDecoder.createSource(context.contentResolver, fotoUri)
+                    ImageDecoder.decodeBitmap(source)
+                } else {
+                    @Suppress("DEPRECATION")
+                    MediaStore.Images.Media.getBitmap(context.contentResolver, fotoUri)
+                }
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .size(tamano)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(listOf(RojoCine, Color(0xFF7A060C)))
+            )
+            .border(1.5.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+            .then(if (alHacerClic != null) Modifier.clickable { alHacerClic() } else Modifier),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "Foto de perfil",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
             Text(
-                text = "Acceso demo: admin@correo.com / 1234",
-                color = Color.Gray,
-                fontSize = 12.sp
+                text = nombre.firstOrNull()?.uppercase() ?: "U",
+                color = Color.White,
+                fontSize = (tamano.value * 0.42f).sp,
+                fontWeight = FontWeight.Bold
             )
         }
     }
 }
 
 @Composable
-fun CatalogoPeliculas(correo: String, alCerrarSesion: () -> Unit) {
+fun CatalogoPeliculas(
+    usuario: Usuario,
+    alActualizarFoto: (Uri) -> Unit,
+    alCerrarSesion: () -> Unit
+) {
     val tendencias = listOf(
         Pelicula("Tron: Legado", "Ciencia Ficción", "9.1", Color(0xFF0052D4), Color(0xFF090D16)),
         Pelicula("Kimetsu: Tren Infinito", "Anime • Acción", "9.5", Color(0xFFB31217), Color(0xFF14090A)),
@@ -224,6 +476,15 @@ fun CatalogoPeliculas(correo: String, alCerrarSesion: () -> Unit) {
 
     var peliculaSeleccionada by remember { mutableStateOf("Tron: Legado") }
 
+    // También permite cambiar la foto tocando el avatar dentro del catálogo
+    val cambiarFotoCatalogo = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { nuevaUri ->
+        if (nuevaUri != null) {
+            alActualizarFoto(nuevaUri)
+        }
+    }
+
     Scaffold(
         containerColor = FondoCine,
         topBar = {
@@ -235,25 +496,37 @@ fun CatalogoPeliculas(correo: String, alCerrarSesion: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Text(
-                        text = "CINEFLIX",
-                        color = RojoCine,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 2.sp
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AvatarUsuario(
+                        fotoUri = usuario.fotoUri,
+                        nombre = usuario.nombre,
+                        tamano = 42.dp,
+                        alHacerClic = {
+                            cambiarFotoCatalogo.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
                     )
-                    Text(
-                        text = "Hola, $correo",
-                        color = Color.Gray,
-                        fontSize = 11.sp
-                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Hola, ${usuario.nombre}",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Toca tu foto para cambiarla",
+                            color = Color.Gray,
+                            fontSize = 11.sp
+                        )
+                    }
                 }
 
                 TextButton(onClick = alCerrarSesion) {
                     Text(
                         text = "Salir",
-                        color = Color.White,
+                        color = RojoCine,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -313,13 +586,8 @@ fun BannerDestacado(tituloActivo: String) {
             .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
             .padding(20.dp)
     ) {
-        Column(
-            modifier = Modifier.align(Alignment.BottomStart)
-        ) {
-            Surface(
-                color = RojoCine,
-                shape = RoundedCornerShape(6.dp)
-            ) {
+        Column(modifier = Modifier.align(Alignment.BottomStart)) {
+            Surface(color = RojoCine, shape = RoundedCornerShape(6.dp)) {
                 Text(
                     text = "DESTACADA",
                     color = Color.White,
@@ -331,12 +599,19 @@ fun BannerDestacado(tituloActivo: String) {
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Text(
-                text = tituloActivo,
-                color = Color.White,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
+            // Animación al cambiar el título de la película seleccionada
+            AnimatedContent(
+                targetState = tituloActivo,
+                transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(200)) },
+                label = "titulo_banner"
+            ) { titulo ->
+                Text(
+                    text = titulo,
+                    color = Color.White,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
 
             Text(
                 text = "Toca cualquier póster abajo para seleccionarlo",
@@ -394,8 +669,18 @@ fun SeccionCarrusel(
 
 @Composable
 fun PosterVertical(pelicula: Pelicula, alHacerClic: () -> Unit) {
+    // Animación de rebote suave al presionar el póster
+    val interactionSource = remember { MutableInteractionSource() }
+    val presionado by interactionSource.collectIsPressedAsState()
+    val escala by animateFloatAsState(
+        targetValue = if (presionado) 0.93f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "escala_poster"
+    )
+
     Box(
         modifier = Modifier
+            .scale(escala)
             .width(130.dp)
             .height(195.dp)
             .clip(RoundedCornerShape(14.dp))
@@ -405,7 +690,10 @@ fun PosterVertical(pelicula: Pelicula, alHacerClic: () -> Unit) {
                 )
             )
             .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(14.dp))
-            .clickable { alHacerClic() }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null
+            ) { alHacerClic() }
             .padding(10.dp)
     ) {
         Row(
@@ -464,6 +752,10 @@ fun PosterVertical(pelicula: Pelicula, alHacerClic: () -> Unit) {
 @Composable
 fun PreviewAppPeliculas() {
     MiPrimeraAppLoginTheme {
-        CatalogoPeliculas(correo = "admin@correo.com", alCerrarSesion = {})
+        CatalogoPeliculas(
+            usuario = Usuario("Fernando", "admin@correo.com", "1234"),
+            alActualizarFoto = {},
+            alCerrarSesion = {}
+        )
     }
 }
